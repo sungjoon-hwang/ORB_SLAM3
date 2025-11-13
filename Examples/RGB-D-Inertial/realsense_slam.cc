@@ -222,10 +222,10 @@ int main(int argc, char **argv)
     app.add_option("--max_lost_frames", max_lost_frames);
 
     int depth_width = 848;
-    app.add_option("--depth_width", depth_width)->capture_default_str();
+    app.add_option("--depth_width", depth_width);
 
     int depth_height = 480;
-    app.add_option("--depth_height", depth_height)->capture_default_str();
+    app.add_option("--depth_height", depth_height);
 
     try
     {
@@ -283,52 +283,16 @@ int main(int argc, char **argv)
     const double fps = fsSettings["Camera.fps"];
     const double interval_half = (1.0 / fps) / 2.0;
 
-    // 1. Trim starting frames for synchronization
-    if (nRGB > 0 && nDepth > 0)
-    {
-        // Trim starting RGB frames if they are significantly earlier than the first Depth frame
-        while (nRGB > 0 && vImageTimestamps[0] < vDepthTimestamps[0] - interval_half)
-        {
-            vstrImageFilenames.erase(vstrImageFilenames.begin());
-            vImageTimestamps.erase(vImageTimestamps.begin());
-            nRGB = vstrImageFilenames.size();
-            cout << "INFO: Trimmed one starting RGB frame due to Depth delay." << endl;
-        }
-        // Trim starting Depth frames if they are significantly earlier than the first RGB frame
-        while (nDepth > 0 && vDepthTimestamps[0] < vImageTimestamps[0] - interval_half)
-        {
-            vDepthTimestamps.erase(vDepthTimestamps.begin());
-            nDepth = vstrDepthFilenames.size();
-            cout << "INFO: Trimmed one starting Depth frame due to RGB delay." << endl;
-        }
+    const double epilson = 1e-3;
+    double diff;
+
+    while (
+        vDepthTimestamps[0] - vImageTimestamps[0] > epilson
+    ){
+        vImageTimestamps.erase(vImageTimestamps.begin());
     }
 
-    // 2. Trim trailing frames: Ensure final list lengths are equal
-    size_t min_size = std::min(nRGB, nDepth);
-
-    if (nRGB != nDepth)
-    {
-        cerr << "WARNING: Final trimming required. Original size difference: " << std::abs((long)nRGB - (long)nDepth) << endl;
-    }
-
-    if (nRGB > min_size)
-    {
-        vstrImageFilenames.resize(min_size);
-        vImageTimestamps.resize(min_size);
-    }
-
-    if (nDepth > min_size)
-    {
-        vstrDepthFilenames.resize(min_size);
-        vDepthTimestamps.resize(min_size);
-    }
-
-    // Check final data consistency
-    if (vstrImageFilenames.size() != vstrDepthFilenames.size() || vImageTimestamps.size() != vDepthTimestamps.size())
-    {
-        cerr << "ERROR: Frame list mismatch after trimming. Exiting." << endl;
-        return 1;
-    }
+    cout << "[INFO] Image-Depth diff: " << vImageTimestamps[0] - vDepthTimestamps[0] << std::endl;
 
     const int nImages = vstrImageFilenames.size();
     cout << "Found " << nImages << " synchronised RGB-D frames." << endl;
@@ -384,9 +348,9 @@ int main(int argc, char **argv)
         }
 
         // 2. Resize Depth Map to match RGB resolution (MANDATORY for TrackRGBD)
-        cv::Mat depth_resized;
+        cv::Mat depth_track;
         // Use nearest neighbor interpolation to preserve depth values without smoothing
-        cv::resize(depth_raw, depth_resized, img_rgb_size, 0, 0, cv::INTER_NEAREST);
+        cv::resize(depth_raw, depth_track, img_rgb_size, 0, 0, cv::INTER_NEAREST);
 
         cv::Mat im_track = im.clone();
         if (im_track.size() != img_rgb_size)
@@ -421,7 +385,7 @@ int main(int argc, char **argv)
         std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
 
         // Pass the image to the SLAM system
-        SLAM.TrackRGBD(im_track, depth_resized, tframe, vImuMeas);
+        SLAM.TrackRGBD(im_track, depth_track, tframe, vImuMeas);
 
         // Check lost frames
         int mTS = SLAM.GetTrackingState();
