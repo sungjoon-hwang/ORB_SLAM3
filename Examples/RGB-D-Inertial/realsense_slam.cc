@@ -286,11 +286,11 @@ int main(int argc, char **argv)
     const double epilson = 1e-3;
     double diff;
 
-    while (
-        vDepthTimestamps[0] - vImageTimestamps[0] > epilson
-    ){
-        vImageTimestamps.erase(vImageTimestamps.begin());
-    }
+    // while (
+    //     vDepthTimestamps[0] - vImageTimestamps[0] > epilson
+    // ){
+    //     vImageTimestamps.erase(vImageTimestamps.begin());
+    // }
 
     cout << "[INFO] Image-Depth diff: " << vImageTimestamps[0] - vDepthTimestamps[0] << std::endl;
 
@@ -330,6 +330,8 @@ int main(int argc, char **argv)
     // --- Main Tracking Loop ---
     std::vector<ORB_SLAM3::IMU::Point> vImuMeas;
     size_t last_imu_idx = 0;
+    size_t last_depth_idx = 0;
+
     int n_lost_frames = 0;
 
     for (int frame_idx = 0; frame_idx < nImages; frame_idx++)
@@ -338,6 +340,46 @@ int main(int argc, char **argv)
 
         // 1. Read RGB and Depth frames
         cv::Mat im = cv::imread(vstrImageFilenames[frame_idx], cv::IMREAD_COLOR);
+
+        // sync RGB & Depth frame
+        double TsFrame, TsDepth, TsDepthNext;
+        while (last_depth_idx < vDepthTimestamps.size())
+        {
+            TsFrame = vImageTimestamps[frame_idx];
+            TsDepth = vDepthTimestamps[last_depth_idx];
+
+            if (TsDepth + epilson < TsFrame)
+            {
+                if (last_depth_idx + 1 < vDepthTimestamps.size())
+                {
+                    TsDepthNext = vDepthTimestamps[last_depth_idx + 1];
+                    if (TsDepthNext > TsFrame + epilson)
+                    {
+                        cerr << "Warning: Next Depth frame is too far ahead. Not incrementing last_depth_idx for Image frame " << frame_idx << endl;
+                        break;
+                    }
+
+                    last_depth_idx++;
+                }
+                else
+                {
+                    cerr << "Warning: Reached end of Depth timestamps, but still behind Image frame " << frame_idx << endl;
+                    break;
+                }
+            }
+            else if (std::abs(tframe - TsFrame) <= epilson)
+            {
+                break;
+            }
+            else
+            {
+                cerr << "Warning: Current Depth is too far ahead (> " << epilson * 1000 << "ms). Skipping Depth matching for Image frame " << frame_idx << endl;
+                break;
+            }
+        }
+
+        std::cout << "TsFrame: " << vImageTimestamps[frame_idx] << " TsDepth: " << vDepthTimestamps[last_depth_idx] << std::endl;
+
         // Read RAW depth using its original resolution
         cv::Mat depth_raw = ReadRawDepth(vstrDepthFilenames[frame_idx], img_depth_size.width, img_depth_size.height);
 
@@ -362,6 +404,21 @@ int main(int argc, char **argv)
         if (!mask_img.empty())
         {
             im_track.setTo(cv::Scalar(0, 0, 0), mask_img);
+        }
+
+        // NOTE: for test, check masked
+        if (frame_idx == 0)
+        {
+            std::string output_path = "/home/sungjoon/Desktop/test.png";
+            bool success = cv::imwrite(output_path, im_track);
+            if (success)
+            {
+                std::cout << "Saved im_track (frame " << frame_idx << ") to " << output_path << std::endl;
+            }
+            else
+            {
+                std::cerr << "Error: Failed to save im_track to " << output_path << std::endl;
+            }
         }
 
         // --- IMU Measurement Gathering ---
