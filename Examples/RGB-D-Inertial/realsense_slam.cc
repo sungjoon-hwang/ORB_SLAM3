@@ -62,13 +62,15 @@ bool LoadTelemetry(const string &path_to_telemetry_file,
     for (const auto &e : accl)
     {
         cv::Point3f v((float)e["value"][0], (float)e["value"][1], (float)e["value"][2]);
-        sorted_acc.insert(std::make_pair((double)e["cts"] * MS_TO_S, v));
+        // sorted_acc.insert(std::make_pair((double)e["cts"] * MS_TO_S, v));
+        sorted_acc.insert(std::make_pair((double)e["timestamp"], v));
     }
     // Load and sort GYRO data using continuous time stamp (cts)
     for (const auto &e : gyro)
     {
         cv::Point3f v((float)e["value"][0], (float)e["value"][1], (float)e["value"][2]);
-        sorted_gyr.insert(std::make_pair((double)e["cts"] * MS_TO_S, v));
+        // sorted_gyr.insert(std::make_pair((double)e["cts"] * MS_TO_S, v));
+        sorted_gyr.insert(std::make_pair((double)e["timestamp"], v));
     }
 
     // Determine IMU start time for absolute timestamps (no subtraction)
@@ -367,7 +369,7 @@ int main(int argc, char **argv)
                     break;
                 }
             }
-            else if (std::abs(tframe - TsFrame) <= epilson)
+            else if (std::abs(TsDepth - TsFrame) <= epilson)
             {
                 break;
             }
@@ -377,8 +379,6 @@ int main(int argc, char **argv)
                 break;
             }
         }
-
-        std::cout << "TsFrame: " << vImageTimestamps[frame_idx] << " TsDepth: " << vDepthTimestamps[last_depth_idx] << std::endl;
 
         // Read RAW depth using its original resolution
         cv::Mat depth_raw = ReadRawDepth(vstrDepthFilenames[frame_idx], img_depth_size.width, img_depth_size.height);
@@ -409,7 +409,7 @@ int main(int argc, char **argv)
         // NOTE: for test, check masked
         if (frame_idx == 0)
         {
-            std::string output_path = "/home/sungjoon/Desktop/test.png";
+            std::string output_path = "/home/sungjoon/Desktop/asdf.png";
             bool success = cv::imwrite(output_path, im_track);
             if (success)
             {
@@ -425,7 +425,10 @@ int main(int argc, char **argv)
         vImuMeas.clear();
 
         // Gather IMU measurements up to the current frame time (tframe)
-        while (imuTimestamps[last_imu_idx] <= tframe && tframe > 0)
+
+        std::cerr << "TsFrame: " << vImageTimestamps[frame_idx] - 1.76361e9 << " TsDepth: " << vDepthTimestamps[last_depth_idx] - 1.76361e9 << " ImuTimestamps " << imuTimestamps[last_imu_idx] - 1.76361e9 << " tframe: " << tframe << std::endl;
+
+        while (imuTimestamps[last_imu_idx] <= vImageTimestamps[frame_idx])
         {
             vImuMeas.push_back(
                 ORB_SLAM3::IMU::Point(
@@ -442,7 +445,7 @@ int main(int argc, char **argv)
         std::chrono::steady_clock::time_point t1 = std::chrono::steady_clock::now();
 
         // Pass the image to the SLAM system
-        SLAM.TrackRGBD(im_track, depth_track, tframe, vImuMeas);
+        SLAM.TrackRGBD(im_track, depth_track, vImageTimestamps[frame_idx], vImuMeas);
 
         // Check lost frames
         int mTS = SLAM.GetTrackingState();

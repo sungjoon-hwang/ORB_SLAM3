@@ -34,6 +34,9 @@
 
 #include <System.h>
 
+#include <json.h>
+#include <CLI11.hpp>
+
 using namespace std;
 
 bool b_continue_session;
@@ -101,71 +104,88 @@ static rs2_option get_sensor_option(const rs2::sensor &sensor)
 int main(int argc, char **argv)
 {
 
-    if (argc < 3 || argc > 4)
+    // if (argc < 3 || argc > 4)
+    // {
+    //     cerr << endl
+    //          << "Usage: ./mono_inertial_realsense_D435i path_to_vocabulary path_to_settings (trajectory_file_name)"
+    //          << endl;
+    //     return 1;
+    // }
+
+    // string file_name;
+
+    // if (argc == 4)
+    // {
+    //     file_name = string(argv[argc - 1]);
+    // }
+
+    CLI::App app{"Realsense SLAM"};
+
+    std::string vocabulary = "../../Vocabulary/ORBvoc.txt";
+    app.add_option("-v,--vocabulary", vocabulary)->capture_default_str();
+
+    std::string setting = "gopro10_maxlens_fisheye_setting_v1.yaml";
+    app.add_option("-s,--setting", setting)->capture_default_str();
+
+    // std::string input_video;
+    // app.add_option("-i,--input_video", input_video)->required();
+
+    // std::string input_imu_json;
+    // app.add_option("-j,--input_imu_json", input_imu_json)->required();
+
+    std::string bag_path;
+    app.add_option("-b,--bag_path", bag_path)->required();
+
+    std::string output_trajectory_tum;
+    app.add_option("--output_trajectory_tum", output_trajectory_tum);
+
+    std::string output_trajectory_csv;
+    app.add_option("-o,--output_trajectory_csv", output_trajectory_csv);
+
+    std::string load_map;
+    app.add_option("-l,--load_map", load_map);
+
+    std::string save_map;
+    app.add_option("--save_map", save_map);
+
+    bool enable_gui = false;
+    app.add_flag("-g,--enable_gui", enable_gui);
+
+    std::string mask_img_path;
+    app.add_option("--mask_img", mask_img_path);
+
+    // Aruco tag for initialization
+    int aruco_dict_id = cv::aruco::DICT_4X4_50;
+    app.add_option("--aruco_dict_id", aruco_dict_id);
+
+    int init_tag_id = 13;
+    app.add_option("--init_tag_id", init_tag_id);
+
+    float init_tag_size = 0.16; // in meters
+    app.add_option("--init_tag_size", init_tag_size);
+
+    int max_lost_frames = -1;
+    app.add_option("--max_lost_frames", max_lost_frames);
+
+    try
     {
-        cerr << endl
-             << "Usage: ./mono_inertial_realsense_D435i path_to_vocabulary path_to_settings (trajectory_file_name)"
-             << endl;
-        return 1;
+        app.parse(argc, argv);
     }
-
-    string file_name;
-
-    if (argc == 4)
+    catch (const CLI::ParseError &e)
     {
-        file_name = string(argv[argc - 1]);
+        return app.exit(e);
     }
 
     struct sigaction sigIntHandler;
 
-    sigIntHandler.sa_handler = exit_loop_handler;
-    sigemptyset(&sigIntHandler.sa_mask);
-    sigIntHandler.sa_flags = 0;
+    // sigIntHandler.sa_handler = exit_loop_handler;
+    // sigemptyset(&sigIntHandler.sa_mask);
+    // sigIntHandler.sa_flags = 0;
 
-    sigaction(SIGINT, &sigIntHandler, NULL);
-    b_continue_session = true;
+    // sigaction(SIGINT, &sigIntHandler, NULL);
+    // b_continue_session = true;
 
     double offset = 0; // ms
-
-    rs2::context ctx;
-    rs2::device_list devices = ctx.query_devices();
-    rs2::device selected_device;
-    if (devices.size() == 0)
-    {
-        std::cerr << "No device connected, please connect a RealSense device" << std::endl;
-        return 0;
-    }
-    else
-        selected_device = devices[0];
-
-    std::vector<rs2::sensor> sensors = selected_device.query_sensors();
-    int index = 0;
-    // We can now iterate the sensors and print their names
-    for (rs2::sensor sensor : sensors)
-        if (sensor.supports(RS2_CAMERA_INFO_NAME))
-        {
-            ++index;
-            if (index == 1)
-            {
-                sensor.set_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE, 1);
-                // sensor.set_option(RS2_OPTION_AUTO_EXPOSURE_LIMIT,50000);
-                sensor.set_option(RS2_OPTION_EMITTER_ENABLED, 1); // emitter on for depth information
-            }
-            // std::cout << "  " << index << " : " << sensor.get_info(RS2_CAMERA_INFO_NAME) << std::endl;
-            get_sensor_option(sensor);
-            if (index == 2)
-            {
-                // RGB camera
-                sensor.set_option(RS2_OPTION_ENABLE_AUTO_EXPOSURE, 1);
-
-                // sensor.set_option(RS2_OPTION_EXPOSURE,80.f);
-            }
-
-            if (index == 3)
-            {
-                sensor.set_option(RS2_OPTION_ENABLE_MOTION_CORRECTION, 0);
-            }
-        }
 
     // Declare RealSense pipeline, encapsulating the actual device and sensors
     rs2::pipeline pipe;
@@ -173,16 +193,21 @@ int main(int argc, char **argv)
     // Create a configuration for configuring the pipeline with a non default profile
     rs2::config cfg;
 
+    // Bag stream
+    // cfg.enable_device_from_file(bag_path, false);
+
     // RGB stream
-    cfg.enable_stream(RS2_STREAM_COLOR, 640, 480, RS2_FORMAT_RGB8, 30);
+    cfg.enable_stream(RS2_STREAM_COLOR, 1920, 1080, RS2_FORMAT_RGB8, 30);
+    // cfg.enable_stream(RS2_STREAM_COLOR, RS2_FORMAT_RGB8, 30);
 
     // Depth stream
-    // cfg.enable_stream(RS2_STREAM_INFRARED, 1, 640, 480, RS2_FORMAT_Y8, 30);
-    cfg.enable_stream(RS2_STREAM_DEPTH, 640, 480, RS2_FORMAT_Z16, 30);
+    cfg.enable_stream(RS2_STREAM_DEPTH, 848, 480, RS2_FORMAT_Z16, 30);
+    // cfg.enable_stream(RS2_STREAM_DEPTH, RS2_FORMAT_Z16, 30);
 
     // IMU stream
-    cfg.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F);
-    cfg.enable_stream(RS2_STREAM_GYRO, RS2_FORMAT_MOTION_XYZ32F);
+    cfg.enable_stream(RS2_STREAM_ACCEL, RS2_FORMAT_MOTION_XYZ32F, 200);
+
+    cfg.enable_stream(RS2_STREAM_GYRO, RS2_FORMAT_MOTION_XYZ32F, 200);
 
     // IMU callback
     std::mutex imu_mutex;
@@ -207,14 +232,17 @@ int main(int argc, char **argv)
     int count_im_buffer = 0; // count dropped frames
 
     // start and stop just to get necessary profile
-    rs2::pipeline_profile pipe_profile = pipe.start(cfg);
-    pipe.stop();
+    // rs2::pipeline_profile pipe_profile = pipe.start(cfg);
+    // pipe.stop();
+
+    rs2::pipeline_profile pipe_profile;
 
     // Align depth and RGB frames
     // Pipeline could choose a device that does not have a color stream
     // If there is no color stream, choose to align depth to another stream
-    rs2_stream align_to = find_stream_to_align(pipe_profile.get_streams());
-
+    // rs2_stream align_to = find_stream_to_align(pipe_profile.get_streams());
+    rs2_stream align_to = RS2_STREAM_COLOR;
+    
     // Create a rs2::align object.
     // rs2::align allows us to perform alignment of depth frames to others frames
     // The "align_to" is the stream type to which we plan to align depth frames.
@@ -322,18 +350,42 @@ int main(int argc, char **argv)
     std::cout << " Coeff = " << intrinsics_cam.coeffs[0] << ", " << intrinsics_cam.coeffs[1] << ", " << intrinsics_cam.coeffs[2] << ", " << intrinsics_cam.coeffs[3] << ", " << intrinsics_cam.coeffs[4] << ", " << std::endl;
     std::cout << " Model = " << intrinsics_cam.model << std::endl;
 
+    // open setting to get image resolution
+    cv::FileStorage fsSettings(setting, cv::FileStorage::READ);
+    if (!fsSettings.isOpened())
+    {
+        cerr << "Failed to open setting file at: " << setting << endl;
+        exit(-1);
+    }
+    cv::Size img_size(fsSettings["Camera.width"], fsSettings["Camera.height"]);
+    fsSettings.release();
+
+    // load mask image
+    cv::Mat mask_img;
+    if (!mask_img_path.empty())
+    {
+        mask_img = cv::imread(mask_img_path, cv::IMREAD_GRAYSCALE);
+        // if (mask_img.size() != img_size)
+        // {
+        // std::cout << "Mask img size mismatch! Converting " << mask_img.size() << " to " << img_size << endl;
+        // cv::resize(mask_img, mask_img, img_size);
+        // }
+    }
+
     // Create SLAM system. It initializes all system threads and gets ready to process frames.
     // ORB_SLAM3::System SLAM(argv[1],argv[2],ORB_SLAM3::System::IMU_RGBD, true, 0, file_name);
+    cv::Ptr<cv::aruco::Dictionary> aruco_dict = cv::aruco::getPredefinedDictionary(aruco_dict_id);
+    
     ORB_SLAM3::System SLAM(
-        argv[1],                     // path_to_vocabulary
-        argv[2],                     // path_to_settings
+        vocabulary,                  // path_to_vocabulary
+        setting,                     // path_to_settings
         ORB_SLAM3::System::IMU_RGBD, // sensor type
-        true,                        // bUseViewer (Viewer 사용)
-        "",                          // load_atlas_path (아틀라스 로드 안 함)
-        file_name,                   // save_atlas_path (궤적 파일명으로 사용)
-        nullptr,                     // aruco_dict (Aruco 딕셔너리 사용 안 함)
-        0,                           // init_tag_id
-        0.0f                         // init_tag_size
+        true,                  // bUseViewer (Viewer 사용)
+        load_map,                    // load_atlas_path (아틀라스 로드 안 함)
+        save_map,                    // save_atlas_path (궤적 파일명으로 사용)
+        aruco_dict,                  // aruco_dict (Aruco 딕셔너리 사용 안 함)
+        init_tag_id,                 // init_tag_id
+        init_tag_size                // init_tag_size
     );
     float imageScale = SLAM.GetImageScale();
 
@@ -456,6 +508,12 @@ int main(int argc, char **argv)
         std::chrono::steady_clock::time_point t_Start_Track = std::chrono::steady_clock::now();
 #endif
 #endif
+
+        if (!mask_img.empty())
+        {
+            im.setTo(cv::Scalar(0, 0, 0), mask_img);
+        }
+
         // Pass the image to the SLAM system
         SLAM.TrackRGBD(im, depth, timestamp, vImuMeas);
 
@@ -472,6 +530,14 @@ int main(int argc, char **argv)
         // Clear the previous IMU measurements to load the new ones
         vImuMeas.clear();
     }
+    
+    // SLAM.Shutdown();
+
+    if (!output_trajectory_csv.empty())
+    {
+        SLAM.SaveTrajectoryCSV(output_trajectory_csv);
+    }
+
     cout << "System shutdown!\n";
 }
 
